@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>D&D RPG — WebGPU</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #0a0a14; overflow: hidden; font-family: 'Courier New', monospace; color: white; }
+    #canvas-container { position: fixed; inset: 0; }
+    canvas { display: block; }
+
+    /* ── HUD ── */
+    #hud {
+      position: fixed; top: 10px; left: 10px;
+      background: rgba(5,5,20,0.88); padding: 12px 14px;
+      border: 2px solid #3a6b4a; border-radius: 8px;
+      min-width: 190px; pointer-events: none;
+      backdrop-filter: blur(4px);
+    }
+    #player-name { color: #7ec8a0; font-size: 15px; font-weight: bold; margin-bottom: 8px; letter-spacing: 1px; }
+    .stat-row { display: flex; justify-content: space-between; font-size: 11px; margin: 3px 0; }
+    .stat-name { color: #778; }
+    .stat-val { color: #ddf; font-weight: bold; }
+    #hp-bar { height: 10px; background: #1a0808; border-radius: 3px; border: 1px solid #444; margin: 4px 0 8px; }
+    #hp-fill { height: 100%; border-radius: 3px; transition: width 0.3s, background 0.3s; }
+    .sep { border-top: 1px solid #334; margin: 6px 0; }
+
+    /* ── Combat Log ── */
+    #combat-log {
+      position: fixed; bottom: 80px; left: 10px;
+      background: rgba(5,5,20,0.88); border: 2px solid #3a6b4a;
+      border-radius: 8px; padding: 10px 12px;
+      width: 360px; max-height: 160px; overflow-y: auto;
+      font-size: 11.5px; line-height: 1.65;
+      backdrop-filter: blur(4px);
+    }
+    .log-entry { margin: 1px 0; }
+    .log-hit    { color: #e74c3c; }
+    .log-miss   { color: #778; }
+    .log-system { color: #7ec8a0; }
+    .log-dmg    { color: #e67e22; }
+
+    /* ── Dice Display ── */
+    #dice-display {
+      position: fixed; top: 10px; right: 10px;
+      background: rgba(5,5,20,0.92); border: 2px solid #8b6914;
+      border-radius: 10px; padding: 14px 18px;
+      text-align: center; min-width: 130px;
+      display: none; backdrop-filter: blur(4px);
+      animation: diceIn 0.2s ease-out;
+    }
+    @keyframes diceIn { from { transform: scale(0.7) rotate(-10deg); opacity: 0; } to { transform: scale(1) rotate(0); opacity: 1; } }
+    #dice-display.active { display: block; }
+    #dice-type   { font-size: 11px; color: #aaa; margin-bottom: 4px; letter-spacing: 1px; }
+    #dice-result { font-size: 52px; font-weight: bold; color: #f1c40f; line-height: 1; text-shadow: 0 0 20px rgba(241,196,15,0.5); }
+    #dice-modifier { font-size: 13px; color: #99aacc; margin-top: 6px; }
+    #dice-total    { font-size: 22px; color: #ff6b6b; font-weight: bold; margin-top: 4px; }
+
+    /* ── Combat Actions ── */
+    #combat-actions {
+      position: fixed; bottom: 14px; left: 50%;
+      transform: translateX(-50%);
+      display: none; gap: 8px; flex-wrap: wrap;
+      justify-content: center;
+    }
+    #combat-actions.active { display: flex; }
+    .action-btn {
+      padding: 10px 18px; border: 2px solid #3a6b4a;
+      background: rgba(5,5,20,0.9); color: #ddf;
+      border-radius: 8px; cursor: pointer;
+      font-family: 'Courier New', monospace;
+      font-size: 13px; font-weight: bold;
+      transition: background 0.15s, border-color 0.15s;
+      backdrop-filter: blur(4px);
+    }
+    .action-btn:hover:not(:disabled) { background: #3a6b4a; border-color: #7ec8a0; }
+    .action-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+    .action-btn.danger { border-color: #6b3a3a; }
+    .action-btn.danger:hover:not(:disabled) { background: #6b3a3a; border-color: #e74c3c; }
+    .action-btn.magic { border-color: #5a3a7a; }
+    .action-btn.magic:hover:not(:disabled) { background: #5a3a7a; border-color: #aa77ff; }
+
+    /* ── Dialogue ── */
+    #dialogue {
+      position: fixed; bottom: 14px; left: 50%;
+      transform: translateX(-50%);
+      background: rgba(5,5,20,0.95); border: 2px solid #3a6b4a;
+      border-radius: 10px; padding: 16px 20px;
+      width: 520px; max-width: 96vw; display: none;
+      backdrop-filter: blur(4px);
+    }
+    #dialogue.active { display: block; }
+    #dialogue-speaker { color: #7ec8a0; font-weight: bold; font-size: 13px; margin-bottom: 8px; }
+    #dialogue-text { font-size: 13px; line-height: 1.55; color: #ccd; }
+    #dialogue-options { margin-top: 12px; display: flex; gap: 8px; flex-wrap: wrap; }
+    .dialogue-btn {
+      padding: 7px 14px; border: 1px solid #3a6b4a;
+      background: transparent; color: #7ec8a0;
+      border-radius: 6px; cursor: pointer;
+      font-family: 'Courier New', monospace; font-size: 12px;
+    }
+    .dialogue-btn:hover { background: #3a6b4a; color: white; }
+
+    /* ── Notification ── */
+    #notification {
+      position: fixed; top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      background: rgba(5,5,20,0.95); border: 2px solid #8b6914;
+      border-radius: 12px; padding: 24px 36px;
+      font-size: 20px; text-align: center;
+      white-space: pre-line; display: none; z-index: 100;
+      backdrop-filter: blur(8px); color: #f1c40f;
+    }
+    #notification.active { display: block; }
+
+    /* ── Controls ── */
+    #controls {
+      position: fixed; bottom: 10px; right: 10px;
+      color: #445; font-size: 10px; text-align: right;
+      line-height: 1.7; pointer-events: none;
+    }
+
+    /* ── Loading ── */
+    #loading {
+      position: fixed; top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      color: #7ec8a0; font-size: 16px; letter-spacing: 2px;
+    }
+
+    /* ── Enemy indicator ── */
+    #enemy-status {
+      position: fixed; top: 10px; left: 50%;
+      transform: translateX(-50%);
+      background: rgba(5,5,20,0.88); border: 2px solid #8b3a3a;
+      border-radius: 8px; padding: 8px 16px;
+      text-align: center; display: none;
+      font-size: 12px;
+    }
+    #enemy-status.active { display: block; }
+    #enemy-name { color: #e74c3c; font-weight: bold; font-size: 14px; }
+    #enemy-hp-bar { height: 8px; background: #330000; border-radius: 3px; margin-top: 4px; width: 160px; }
+    #enemy-hp-fill { height: 100%; background: #e74c3c; border-radius: 3px; transition: width 0.3s; }
+  </style>
+</head>
+<body>
+  <div id="loading">⚔️ Loading D&amp;D RPG...</div>
+  <div id="canvas-container"></div>
+
+  <div id="hud">
+    <div id="player-name">HERO</div>
+    <div class="stat-row">
+      <span class="stat-name">HP</span>
+      <span class="stat-val"><span id="hp-current">11</span> / <span id="hp-max">11</span></span>
+    </div>
+    <div id="hp-bar"><div id="hp-fill" style="width:100%;background:linear-gradient(90deg,#27ae60,#2ecc71)"></div></div>
+    <div class="sep"></div>
+    <div class="stat-row"><span class="stat-name">STR</span><span class="stat-val" id="stat-str">14</span></div>
+    <div class="stat-row"><span class="stat-name">DEX</span><span class="stat-val" id="stat-dex">12</span></div>
+    <div class="stat-row"><span class="stat-name">CON</span><span class="stat-val" id="stat-con">13</span></div>
+    <div class="stat-row"><span class="stat-name">INT</span><span class="stat-val" id="stat-int">10</span></div>
+    <div class="stat-row"><span class="stat-name">AC</span><span class="stat-val" id="stat-ac">11</span></div>
+    <div class="stat-row"><span class="stat-name">LVL</span><span class="stat-val" id="stat-level">1</span></div>
+    <div class="sep"></div>
+    <div class="stat-row"><span class="stat-name">Potions</span><span class="stat-val" id="hud-potions">1</span></div>
+  </div>
+
+  <div id="combat-log"></div>
+
+  <div id="dice-display">
+    <div id="dice-type">d20</div>
+    <div id="dice-result">—</div>
+    <div id="dice-modifier">+0</div>
+    <div id="dice-total">= 0</div>
+  </div>
+
+  <div id="combat-actions">
+    <button class="action-btn" id="btn-attack">⚔️ Attack</button>
+    <button class="action-btn magic" id="btn-spell">✨ Spell (1/combat)</button>
+    <button class="action-btn" id="btn-potion">🧪 Potion (1)</button>
+    <button class="action-btn danger" id="btn-flee">🏃 Flee</button>
+  </div>
+
+  <div id="dialogue">
+    <div id="dialogue-speaker">NPC</div>
+    <div id="dialogue-text"></div>
+    <div id="dialogue-options"></div>
+  </div>
+
+  <div id="notification"></div>
+
+  <div id="controls">
+    WASD / Arrows — Move<br>
+    E / Space — Interact<br>
+    Combat — buttons above
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
